@@ -15,10 +15,19 @@
 
 NAME="pppoe-ip-log"
 UCI_CFG="pppoe-ip-log"
+
+# Persistent data (NAND/overlay): only written when an address actually
+# changes. `state` here is the reboot-safe baseline; it is copied into RAM at
+# startup and refreshed only together with a history entry.
 DATA_DIR="/etc/pppoe-ip-log"
 LOG_FILE="$DATA_DIR/history.log"
-STATE_FILE="$DATA_DIR/state"
-STATUS_FILE="$DATA_DIR/status.json"
+BASE_STATE_FILE="$DATA_DIR/state"
+
+# Volatile working files (OpenWrt /tmp is tmpfs): rewritten on every poll
+# without touching flash. Lost on reboot and re-seeded from BASE_STATE_FILE.
+RUNTIME_DIR="/tmp/$NAME"
+STATE_FILE="$RUNTIME_DIR/state"
+STATUS_FILE="$RUNTIME_DIR/status.json"
 LOCK_DIR="/var/lock/$NAME"
 LOCK_TRIES=60
 
@@ -131,14 +140,14 @@ public_ip() {
 # package database is readable.
 #
 # OpenWrt 24.10 and earlier ship opkg: the version lives in
-#   /usr/lib/opkg/info/luci-app-pppoe-ip-log.control   ->  "Version: 1.4-r1"
+#   /usr/lib/opkg/info/luci-app-pppoe-ip-log.control   ->  "Version: 1.5-r1"
 # OpenWrt 25.12 and later replace opkg with apk: the installed database is
 #   /lib/apk/db/installed                              ->  "P:<pkg>" / "V:1.4-r1"
 # so both layouts are probed, opkg first, then apk.
 #
 # The build always keeps PKG_RELEASE at 1, so the recorded version reads
-# "1.4-r1". Versions are maintained by bumping PKG_VERSION only (1.2, 1.3,
-# ...), so the release suffix is trimmed here and the UI simply shows "1.4".
+# "1.5-r1". Versions are maintained by bumping PKG_VERSION only (1.5, 1.6,
+# ...), so the release suffix is trimmed here and the UI simply shows "1.5".
 pkg_version() {
 	local f="/usr/lib/opkg/info/luci-app-pppoe-ip-log.control" db v=""
 
@@ -172,6 +181,21 @@ pkg_version() {
 # Older releases wrote 3 columns (r1) or 4 columns (r2-r7); both are still
 # read correctly below, so an upgrade never mistakes a timestamp for an
 # address and never emits a bogus history entry.
+
+# Ensure the RAM working directory exists and seed the state from the last
+# persistent baseline after a reboot. No flash write here.
+runtime_init() {
+	mkdir -p "$RUNTIME_DIR" 2>/dev/null || return 1
+	if [ ! -f "$STATE_FILE" ] && [ -f "$BASE_STATE_FILE" ]; then
+		cp "$BASE_STATE_FILE" "$STATE_FILE" 2>/dev/null
+	fi
+}
+
+# Persist the refreshed baseline. Called only when an address really changed
+# (or on an explicit clear), so the daemon never writes flash on a normal poll.
+state_baseline_sync() {
+	cp "$STATE_FILE" "$BASE_STATE_FILE" 2>/dev/null
+}
 
 state_field() {
 	# $1 = interface, $2 = field (2 = ifaddr, 3 = public addr, 4 = unix ts,
@@ -263,11 +287,14 @@ status_write() {
 # --- actions ---------------------------------------------------------------
 
 do_check() {
+	# $1 = 1 -> re-baseline silently (used by "clear"); no history entry.
+	local quiet="${1:-0}"
 	local now iface ifaddr old_if old_pub old_ts old_lookup lookup_now=0
 	local pubaddr new_pub pub_cmp changed sline sf pip
-	local entries="$DATA_DIR/.entries.tmp"
+	local entries="$RUNTIME_DIR/.entries.tmp"
 
 	mkdir -p "$DATA_DIR"
+	runtime_init || return 1
 	: > "$entries"
 
 	now="$(date +%s)"
@@ -335,13 +362,14 @@ do_check() {
 		[ "$pub_cmp" = "1" ] && [ "$new_pub" != "$old_pub" ] && changed=1
 
 		if [ "$changed" = "1" ]; then
-			log_change "$iface" "$old_if" "$old_pub" "$ifaddr" "$pubaddr" "$now"
+			[ "$quiet" = "1" ] || log_change "$iface" "$old_if" "$old_pub" "$ifaddr" "$pubaddr" "$now"
 			old_ts="$now"
 		fi
 
-		# Always rewrite the state: it carries the lookup flag and the
-		# current baseline even when nothing was logged.
+		# Working state lives in tmpfs and is rewritten every poll. The NAND
+		# baseline is copied over only when an address really changed.
 		state_update "$iface" "$ifaddr" "$pubaddr" "${old_ts:-$now}" "$lookup_now"
+		[ "$changed" = "1" ] && state_baseline_sync
 
 		printf '%s %s %s %s\n' "$iface" "$ifaddr" "$pubaddr" "${old_ts:-$now}" >> "$entries"
 	done
@@ -352,9 +380,12 @@ do_check() {
 
 do_clear() {
 	mkdir -p "$DATA_DIR"
+	runtime_init || return 1
 	: > "$LOG_FILE"
+	: > "$BASE_STATE_FILE"
 	: > "$STATE_FILE"
-	do_check
+	# Re-baseline without writing a bogus "change" entry for the current IP.
+	do_check 1
 }
 
 do_daemon() {

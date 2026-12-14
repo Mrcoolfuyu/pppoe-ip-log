@@ -28,7 +28,7 @@ system logs.
 - Web UI under **Network → PPPoE IP Log** with a current-status panel and a
   change-history table, plus a "Clear log" action.
 - The change history lists the address after each change (no old/new pairing).
-- The installed package version is shown in the page title (e.g. `v1.4`).
+- The installed package version is shown in the page title (e.g. `v1.5`).
 - Simplified Chinese translation included (`luci-i18n-pppoe-ip-log-zh-cn`).
 
 ## Installation
@@ -45,7 +45,7 @@ apk add luci-app-pppoe-ip-log luci-i18n-pppoe-ip-log-zh-cn
 For a manually downloaded (unsigned) `.apk` from the releases page:
 
 ```sh
-apk add --allow-untrusted /tmp/luci-app-pppoe-ip-log_1.4_*.apk \
+apk add --allow-untrusted /tmp/luci-app-pppoe-ip-log_1.5_*.apk \
                          /tmp/luci-i18n-pppoe-ip-log-zh-cn_*.apk
 ```
 
@@ -82,10 +82,15 @@ Settings (Network → PPPoE IP Log → Settings):
 - A hotplug script (`/etc/hotplug.d/iface/95-pppoe-ip-log`) triggers a check
   whenever an interface comes up.
 - The procd init script (`/etc/init.d/pppoe-ip-log`) launches the daemon.
-- Data is stored in `/etc/pppoe-ip-log/`:
-  - `history.log` — tab-separated change records (`epoch<TAB>time<TAB>iface<TAB>old_public<TAB>new_public<TAB>old_interface<TAB>new_interface`). A `-` is written for unavailable values, and the UI displays only the post-change (new) addresses.
-  - `state` — last known interface and public address per interface (`-` when unknown; the placeholder keeps the column layout stable).
+- Flash-sparing layout: only real address changes (or an explicit "Clear log")
+  write to NAND. Every poll works entirely in tmpfs (`/tmp/pppoe-ip-log/`).
+- Persistent, under `/etc/pppoe-ip-log/`:
+  - `history.log` — tab-separated change records (`epoch<TAB>time<TAB>iface<TAB>old_public<TAB>new_public<TAB>old_interface<TAB>new_interface`). A `-` is written for unavailable values, and the UI displays only the post-change (new) addresses. Appended only on a detected address change.
+  - `state` — reboot-safe baseline of the last known interface/public address per interface (`-` when unknown; the placeholder keeps the column layout stable). Rewritten only together with a history entry, then copied into tmpfs at boot.
+- Volatile, under `/tmp/pppoe-ip-log/` (tmpfs, never touches NAND):
+  - `state` — working copy of the baseline, rewritten each poll.
   - `status.json` — current status consumed by the web UI (`address` = interface IP, `public_address` = public-facing IP, `public_lookup` = whether public-IP discovery is enabled, `version` = installed package version).
+  - `.entries.tmp` — scratch file for building `status.json`.
 
 ## Building from source (OpenWrt SDK)
 
@@ -101,7 +106,7 @@ make package/luci-app-pppoe-ip-log/compile V=s
 The package format follows the SDK: 24.10 and older emit `.ipk` (opkg), while
 25.12 and newer emit `.apk` (apk-tools, `CONFIG_USE_APK=y`). Either way you get
 two packages whose names embed the version and architecture (e.g.
-`luci-app-pppoe-ip-log_1.4_x86_64.ipk`):
+`luci-app-pppoe-ip-log_1.5_x86_64.ipk`):
 
 - `luci-app-pppoe-ip-log_*` — the application (English strings).
 - `luci-i18n-pppoe-ip-log-zh-cn_*` — Simplified Chinese translation

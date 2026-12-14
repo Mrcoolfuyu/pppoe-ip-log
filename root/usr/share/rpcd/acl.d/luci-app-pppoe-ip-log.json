@@ -3,7 +3,8 @@
 		"description": "Grant access to the PPPoE IP log data and actions",
 		"read": {
 			"file": {
-				"/etc/pppoe-ip-log/*": [ "read" ]
+				"/etc/pppoe-ip-log/*": [ "read" ],
+				"/tmp/pppoe-ip-log/*": [ "read" ]
 			},
 			"uci": [ "pppoe-ip-log", "network" ]
 		},

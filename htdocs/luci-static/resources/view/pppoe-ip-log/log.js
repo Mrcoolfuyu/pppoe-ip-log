@@ -4,7 +4,7 @@
 'require poll';
 'require ui';
 
-var STATUS_PATH = '/etc/pppoe-ip-log/status.json';
+var STATUS_PATH = '/tmp/pppoe-ip-log/status.json';
 var LOG_PATH = '/etc/pppoe-ip-log/history.log';
 
 function parseLog(text) {

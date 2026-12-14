@@ -3,9 +3,9 @@ include $(TOPDIR)/rules.mk
 LUCI_NAME:=luci-app-pppoe-ip-log
 
 PKG_NAME:=$(LUCI_NAME)
-# Versioning: bump PKG_VERSION by one on every change (1.3 -> 1.4 -> ...).
+# Versioning: bump PKG_VERSION by one on every change (1.4 -> 1.5 -> ...).
 # PKG_RELEASE stays at 1 - do not use it to track changes.
-PKG_VERSION:=1.4
+PKG_VERSION:=1.5
 PKG_RELEASE:=1
 
 PKG_MAINTAINER:=Mrcool <ns.mrcool@gmail.com>
